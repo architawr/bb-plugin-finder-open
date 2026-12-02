@@ -53,7 +53,8 @@ function Desktop() {
         if (s.opened.size >= 128) s.opened.delete(s.opened.values().next().value!);
         s.opened.add(ticket);
       }
-      await fetch(url, { ...options, method: "POST", signal: AbortSignal.timeout(2500) });
+      const receipt = await fetch(url, { ...options, method: "POST", signal: AbortSignal.timeout(2500) });
+      if (!receipt.ok) return;
       report("preview-open");
     } catch { report("local-unreachable"); }
     finally { s.working.delete(ticket); }
