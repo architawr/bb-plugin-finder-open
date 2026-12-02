@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { definePluginApp, useBbNavigate, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
 import type { contracts } from "./server";
 
+const windowId = crypto.randomUUID().replaceAll("-", "");
 type Target = { hostId: string; path: string };
 let pageOpen: ((target: Target) => boolean) | undefined;
 function Documents() {
@@ -33,7 +34,7 @@ function Desktop() {
     if (typeof ticket !== "string" || !/^[a-f0-9]{64}$/.test(ticket) || typeof port !== "number" ||
         !Number.isInteger(port) || port < 1024 || port > 65535 || s.working.has(ticket)) return;
     s.working.add(ticket);
-    const url = `http://127.0.0.1:${port}/bb-finder-open/${ticket}`;
+    const url = `http://127.0.0.1:${port}/bb-finder-open/${ticket}/${windowId}`;
     try {
       if (!document.hasFocus()) await new Promise(resolve => setTimeout(resolve, 550));
       if (!s.alive || document.visibilityState === "hidden") return;

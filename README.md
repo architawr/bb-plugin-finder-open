@@ -17,4 +17,4 @@ The companion starts a short-lived loopback listener with a random single-docume
 
 ## Development
 
-Run `npm ci`, `npx tsc --noEmit`, and `bb plugin build .`. Test warm and cold launches from Finder on a logged-in Mac, including Unicode and spaces in filenames. Reinstall the local companion after changes under macos/.
+Run `node --test macos/delivery.test.mjs`, `npm ci`, `npx tsc --noEmit`, and `bb plugin build .`. Test warm and cold launches from Finder on a logged-in Mac, including Unicode and spaces in filenames. Reinstall the local companion after changes under macos/.
