@@ -24,13 +24,19 @@ function DesktopReceiver() {
   const rpc = useRpc<typeof contract>();
   const navigate = useBbNavigate();
   const sdk = useSdk();
-  const state = useRef({ busy: false, hostId: "", lastOpened: "", live: false });
+  const state = useRef({ busy: false, hostId: "", lastOpened: "", live: false, stage: "" });
   const wake = useCallback(async () => {
     const s = state.current;
-    if (s.busy || !s.live || !document.hasFocus()) return;
+    if (s.busy || !s.live) return;
     s.busy = true;
+    const report = (stage: "looking-for-mac" | "mac-unavailable" | "ready" | "route" | "accepted" | "error") => {
+      if (s.stage === stage) return;
+      s.stage = stage;
+      void rpc.call("receiver", { stage, focused: document.hasFocus() }).catch(() => {});
+    };
     try {
       if (!s.hostId) {
+        report("looking-for-mac");
         const config = await sdk.system.config();
         for (const port of config.localHelperPorts) {
           try {
@@ -45,21 +51,30 @@ function DesktopReceiver() {
           } catch { /* An enrolled helper can be offline. */ }
         }
       }
-      if (!s.hostId || !s.live || !document.hasFocus()) return;
+      if (!s.hostId) { report("mac-unavailable"); return; }
+      if (!s.live) return;
+      report("ready");
       const job = await rpc.call("next", { hostId: s.hostId });
-      if (!job || !s.live || !document.hasFocus()) return;
+      if (!job || !s.live) return;
+      if (!document.hasFocus()) {
+        await new Promise(resolve => setTimeout(resolve, 650));
+        if (!s.live || document.visibilityState !== "visible" || (await rpc.call("next", { hostId: s.hostId }))?.id !== job.id) return;
+      }
       if (job.id !== s.lastOpened) {
         const open = panelOpen ?? ((r: Request) => navigate.experimental_openFilePreview({
           target: { kind: "host", hostId: r.hostId, path: r.path }, location: null,
         }));
         if (!open(job)) {
+          report("route");
           if (!panelOpen) navigate.toPluginPanel("documents");
           return;
         }
         s.lastOpened = job.id;
       }
       await rpc.call("opened", job);
+      report("accepted");
     } catch (error) {
+      report("error");
       console.warn("Finder Open delivery:", error instanceof Error ? error.message : String(error));
     } finally { s.busy = false; }
   }, [rpc, navigate, sdk]);

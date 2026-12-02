@@ -8,6 +8,7 @@ const request = z.object({
   path: z.string().startsWith("/").max(8192).regex(/\.(md|markdown)$/i),
 });
 export const contract = defineRpcContract({
+  receiver: { input: z.object({ stage: z.enum(["mounted","awake","looking-for-mac","mac-unavailable","ready","route","preview","accepted","error"]), focused: z.boolean() }), output: z.null() },
   next: { input: z.object({ hostId: host }), output: request.nullable() },
   opened: { input: request, output: z.boolean() },
 });
@@ -21,6 +22,7 @@ export default function plugin(bb: BbPluginApi) {
     AND opened=0 AND expires>? ORDER BY rowid LIMIT 1`);
   const finish = db.prepare("UPDATE requests SET opened=1 WHERE id=? AND hostId=? AND path=?");
   bb.rpc.register(contract, {
+    receiver: ({ stage, focused }) => { bb.log.info("Desktop " + stage + " (focused=" + focused + ")"); return null; },
     next: ({ hostId }) => request.nullable().parse(next.get(hostId, Date.now()) ?? null),
     opened: ({ id, hostId, path }) => finish.run(id, hostId, path).changes === 1,
   });
@@ -35,12 +37,12 @@ export default function plugin(bb: BbPluginApi) {
       const now = Date.now();
       db.prepare("DELETE FROM requests WHERE expires <= ?").run(now);
       db.prepare("INSERT OR IGNORE INTO requests (id,hostId,path,expires) VALUES (?,?,?,?)")
-        .run(key, hostId, path, now + 180000);
+        .run(key, hostId, path, now + 125000);
       const row = db.prepare("SELECT opened FROM requests WHERE id=? AND hostId=? AND path=?")
         .get(key, hostId, path) as { opened: number } | undefined;
       if (!row) return { exitCode: 1, stderr: "Request ID conflict." };
       if (row.opened) {
-        db.prepare("DELETE FROM requests WHERE id=?").run(key);
+        // Keep the receipt until expiry in case the CLI response is lost.
         return { exitCode: 0, stdout: "opened" };
       }
       bb.realtime.publish("pending", { hostId });

@@ -10,7 +10,7 @@ guard let type = UTType(filenameExtension: "md"),
 let mode = CommandLine.arguments.dropFirst().first
 if mode == "--set" {
     let status = LSSetDefaultRoleHandlerForContentType(type.identifier as CFString, .all, bundle as CFString)
-    guard status == noErr else { fatalError("Launch Services error: \\(status)") }
+    guard status == noErr else { fatalError("Launch Services error: \(status)") }
 }
 if let handler = LSCopyDefaultRoleHandlerForContentType(type.identifier as CFString, .all)?.takeRetainedValue() {
     print(handler)
