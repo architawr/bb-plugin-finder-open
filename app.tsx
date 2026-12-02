@@ -1,103 +1,68 @@
-import { useCallback, useEffect, useRef } from "react";
-import { definePluginApp, useBbNavigate, useRealtime, useRpc, useSdk } from "@get-bb/plugin-sdk/app";
-import type { contract } from "./server";
+import { useEffect, useRef } from "react";
+import { definePluginApp, useBbNavigate, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
+import type { contracts } from "./server";
 
-type Request = { id: string; hostId: string; path: string };
-type Open = (request: Request) => boolean;
-let panelOpen: Open | null = null;
-const panelReady = new EventTarget();
-
-function FinderPage() {
-  const navigate = useBbNavigate();
+type Target = { hostId: string; path: string };
+let pageOpen: ((target: Target) => boolean) | undefined;
+function Documents() {
+  const nav = useBbNavigate();
   useEffect(() => {
-    const open: Open = ({ hostId, path }) => navigate.experimental_openFilePreview({
-      target: { kind: "host", hostId, path }, location: null,
-    });
-    panelOpen = open;
-    panelReady.dispatchEvent(new Event("ready"));
-    return () => { if (panelOpen === open) panelOpen = null; };
-  }, [navigate]);
-  return <p className="p-4 text-muted-foreground">Open a Markdown document in Finder to view it here.</p>;
+    const open = (target: Target) => nav.experimental_openFilePreview({target: {kind: "host", ...target}, location: null});
+    pageOpen = open;
+    return () => { if (pageOpen === open) pageOpen = undefined; };
+  }, [nav]);
+  return <p className="p-4 text-muted-foreground">Markdown documents opened from Finder appear in the file panel.</p>;
 }
-
-function DesktopReceiver() {
-  const rpc = useRpc<typeof contract>();
-  const navigate = useBbNavigate();
-  const sdk = useSdk();
-  const state = useRef({ busy: false, hostId: "", lastOpened: "", live: false, stage: "" });
-  const wake = useCallback(async () => {
-    const s = state.current;
-    if (s.busy || !s.live) return;
-    s.busy = true;
-    const report = (stage: "looking-for-mac" | "mac-unavailable" | "ready" | "route" | "accepted" | "error") => {
-      if (s.stage === stage) return;
-      s.stage = stage;
-      void rpc.call("receiver", { stage, focused: document.hasFocus() }).catch(() => {});
-    };
+function Desktop() {
+  const nav = useBbNavigate();
+  const rpc = useRpc<typeof contracts>();
+  const state = useRef({ working: new Set<string>(), opened: new Set<string>(), alive: false, lastStage: "" });
+  const s = state.current;
+  function report(stage: "received" | "panel-open" | "preview-open" | "local-unreachable" | "desktop-ready") {
+    if (s.lastStage === stage) return;
+    s.lastStage = stage;
+    void rpc.call("report", stage).catch(() => {});
+  }
+  useEffect(() => {
+    s.alive = true; report("desktop-ready");
+    return () => { s.alive = false; };
+  }, [rpc]);
+  useRealtime("pending", async signal => {
+    if (!signal || typeof signal !== "object" || !("port" in signal) || !("ticket" in signal)) return;
+    const { port, ticket } = signal;
+    if (typeof ticket !== "string" || !/^[a-f0-9]{64}$/.test(ticket) || typeof port !== "number" ||
+        !Number.isInteger(port) || port < 1024 || port > 65535 || s.working.has(ticket)) return;
+    s.working.add(ticket);
+    const url = `http://127.0.0.1:${port}/bb-finder-open/${ticket}`;
     try {
-      if (!s.hostId) {
-        report("looking-for-mac");
-        const config = await sdk.system.config();
-        for (const port of config.localHelperPorts) {
-          try {
-            const res = await fetch(`http://127.0.0.1:${port}/status`, { signal: AbortSignal.timeout(1500) });
-            if (!res.ok) continue;
-            const status = await res.json();
-            if (status.connected && typeof status.hostId === "string" &&
-                new URL(status.serverUrl).origin === location.origin) {
-              s.hostId = status.hostId;
-              break;
-            }
-          } catch { /* An enrolled helper can be offline. */ }
-        }
-      }
-      if (!s.hostId) { report("mac-unavailable"); return; }
-      if (!s.live) return;
-      report("ready");
-      const job = await rpc.call("next", { hostId: s.hostId });
-      if (!job || !s.live) return;
-      if (!document.hasFocus()) {
-        await new Promise(resolve => setTimeout(resolve, 650));
-        if (!s.live || document.visibilityState !== "visible" || (await rpc.call("next", { hostId: s.hostId }))?.id !== job.id) return;
-      }
-      if (job.id !== s.lastOpened) {
-        const open = panelOpen ?? ((r: Request) => navigate.experimental_openFilePreview({
-          target: { kind: "host", hostId: r.hostId, path: r.path }, location: null,
-        }));
-        if (!open(job)) {
-          report("route");
-          if (!panelOpen) navigate.toPluginPanel("documents");
+      if (!document.hasFocus()) await new Promise(resolve => setTimeout(resolve, 550));
+      if (!s.alive || document.visibilityState === "hidden") return;
+      const options = { cache: "no-store", credentials: "omit", redirect: "error" } as const;
+      const result = await fetch(url, { ...options, signal: AbortSignal.timeout(2500) });
+      if (!result.ok) return;
+      const { hostId, path } = await result.json();
+      if (!s.alive || typeof hostId !== "string" || typeof path !== "string" || !path.startsWith("/") || !/\.(md|markdown)$/i.test(path)) return;
+      report("received");
+      if (!s.opened.has(ticket)) {
+        const open = pageOpen ?? ((t: Target) => nav.experimental_openFilePreview({ target: { kind: "host", ...t }, location: null }));
+        if (!open({ hostId, path })) {
+          if (!pageOpen) { nav.toPluginPanel("documents"); report("panel-open"); }
           return;
         }
-        s.lastOpened = job.id;
+        if (s.opened.size >= 128) s.opened.delete(s.opened.values().next().value!);
+        s.opened.add(ticket);
       }
-      await rpc.call("opened", job);
-      report("accepted");
-    } catch (error) {
-      report("error");
-      console.warn("Finder Open delivery:", error instanceof Error ? error.message : String(error));
-    } finally { s.busy = false; }
-  }, [rpc, navigate, sdk]);
-  useRealtime("pending", wake);
-  useEffect(() => {
-    state.current.live = true;
-    void wake();
-    window.addEventListener("focus", wake);
-    panelReady.addEventListener("ready", wake);
-    return () => {
-      state.current.live = false;
-      window.removeEventListener("focus", wake);
-      panelReady.removeEventListener("ready", wake);
-    };
-  }, [wake]);
+      await fetch(url, { ...options, method: "POST", signal: AbortSignal.timeout(2500) });
+      report("preview-open");
+    } catch { report("local-unreachable"); }
+    finally { s.working.delete(ticket); }
+  });
   return null;
 }
-
 function Receiver() {
-  return (window as Window & { bbDesktop?: { platform: string } }).bbDesktop?.platform === "macos"
-    ? <DesktopReceiver /> : null;
+  return (window as Window & {bbDesktop?: {platform: string}}).bbDesktop?.platform === "macos" ? <Desktop /> : null;
 }
 export default definePluginApp(app => {
   app.slots.experimental_appOverlay({ id: "receiver", component: Receiver });
-  app.slots.navPanel({ id: "documents", path: "documents", title: "Finder Documents", icon: "FileText", component: FinderPage });
+  app.slots.navPanel({ id: "documents", path: "documents", title: "Finder Documents", icon: "FileText", component: Documents });
 });

@@ -14,6 +14,7 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/Open in BB.app"
 osacompile -o "$app" handler.applescript
 install -m 755 open-document "$app/Contents/Resources/open-document"
+install -m 644 deliver.mjs "$app/Contents/Resources/deliver.mjs"
 plist="$app/Contents/Info.plist"
 /usr/bin/plutil -replace CFBundleIdentifier -string "$bundle_id" "$plist"
 /usr/bin/plutil -replace CFBundleName -string "Open in BB" "$plist"

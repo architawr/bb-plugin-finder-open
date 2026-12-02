@@ -3,4 +3,4 @@ name: finder-open
 description: Diagnose Markdown opens from Finder through Open in BB on a Mac.
 ---
 
-The companion creates one UUID per document and calls `bb finder-open submit <uuid> <host-id> <absolute-md-path>` until it receives `opened`. Reuse the UUID on retries. The confirmation means the desktop accepted the preview. The host id belongs to the Mac holding the document. Both the Mac CLI and the desktop must connect to the same BB server.
+The installed companion starts BB and uses the configured bb CLI to notify desktop windows. Check bb plugin logs finder-open for desktop-ready, received, panel-open, and preview-open. Only the originating Mac can answer the temporary loopback request. Access to protected folders is controlled by macOS. Install the macOS companion again after updating it.

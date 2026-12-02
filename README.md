@@ -13,7 +13,7 @@ Requires BB Desktop and CLI 0.51 with plugin SDK 0.6.216 or later, a connected l
 
 ## Delivery
 
-The companion activates BB and submits an idempotent request through the user's configured CLI. The focused BB window checks the local machine identity before accepting a request. If its current surface cannot open the native file preview, the plugin opens its Finder Documents panel. It acknowledges only after BB accepts the preview. The helper retries requests during startup and reports a timeout when no window accepts the file. Requests contain paths, not document contents; BB's usual file viewer reads the selected original from its host. Opening protected folders is subject to macOS access permissions.
+The companion starts a short-lived loopback listener with a random single-document ticket, activates BB, and notifies connected clients through its configured BB CLI. The local desktop retrieves the selected path and host ID. Browser clients ignore these notifications. Only a configured BB origin or local BB origin with the ticket can read or acknowledge it. The listener closes on acknowledgement or timeout. No Finder document path is queued in the plugin database. If the current surface cannot open BB's usual file preview, the plugin opens its Finder Documents panel. BB reads the original from its host under the usual macOS access permissions.
 
 ## Development
 

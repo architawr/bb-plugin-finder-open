@@ -1,19 +1,4 @@
 #!/bin/zsh
 set -eu
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-file=$1
-[[ -f "$file" && -r "$file" ]] || { print -u2 "Cannot read: $file"; exit 1; }
-data_dir=${BB_DATA_DIR:-"$HOME/.bb"}
-host=$(< "$data_dir/host-id")
-request=$(/usr/bin/uuidgen | /usr/bin/tr '[:upper:]' '[:lower:]')
-/usr/bin/open -b dev.bb.desktop
-deadline=$((SECONDS + 100))
-reply=''
-until (( SECONDS >= deadline )); do
-  if reply=$(bb finder-open submit "$request" "$host" "$file" 2>&1); then
-    [[ "$reply" == opened ]] && exit 0
-  fi
-  sleep 1
-done
-print -u2 "BB Desktop did not confirm opening $file. Check that this Mac is connected to the same BB server and Finder Open is enabled. Last response: $reply"
-exit 1
+exec node "${0:A:h}/deliver.mjs" "$1"
