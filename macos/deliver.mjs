@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { join, isAbsolute } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import { wakeLocalDesktop } from "./channel.mjs";
 import { once } from "node:events";
 
 const exec = promisify(execFile);
@@ -24,14 +25,27 @@ async function deliver(path) {
   const origins = new Set(urls.filter(Boolean).map(url => new URL(url).origin));
   const listener = await listenForDocument({ hostId, path }, origins);
   try {
-    await exec("/usr/bin/open", ["-b","dev.bb.desktop"]);
-    const port = String(listener.port);
+    const signal = {port: listener.port, ticket: listener.ticket};
+    // Activation and delivery can proceed together.
+    const [, channel] = await Promise.all([
+      exec("/usr/bin/open", ["-b", "dev.bb.desktop"]),
+      wakeLocalDesktop(origins, signal).catch(() => null),
+    ]);
+    listener.setChannel(channel);
+    if (channel?.delivered) await listener.waitForReceipt(450);
     const until = Date.now() + 100000;
     let problem = "No desktop window acknowledged the preview.";
     while (Date.now() < until && !listener.acknowledged()) {
-      try { await exec("bb", ["finder-open","notify",port,listener.ticket], { timeout: 7000 }); }
-      catch (err) { problem = String(err.stderr || "Could not reach the BB CLI.").replaceAll(listener.ticket, "[ticket]").slice(0,320); }
-      if (!listener.acknowledged()) await delay(1100);
+      const cancel = new AbortController();
+      try {
+        const notify = exec("bb", ["plugin", "run", "finder-open", "notify", String(signal.port), signal.ticket],
+          { timeout: 7000, signal: cancel.signal }).catch(err => {
+          if (!cancel.signal.aborted)
+            problem = String(err.stderr || "Could not reach the BB CLI.").replaceAll(signal.ticket, "[ticket]").slice(0,320);
+        });
+        await Promise.race([notify, listener.receipt]);
+        if (!listener.acknowledged()) await listener.waitForReceipt(700);
+      } finally { cancel.abort(); }
     }
     if (!listener.acknowledged()) throw new Error("BB could not open " + path + ". " + problem);
   } finally { listener.close(); }
@@ -39,6 +53,9 @@ async function deliver(path) {
 export async function listenForDocument({ hostId, path }, origins) {
   const ticket = randomBytes(32).toString("hex");
   let acknowledged = false;
+  let channel;
+  let confirm;
+  const receipt = new Promise(resolve => { confirm = resolve; });
   let owner = "";
   let leaseUntil = 0;
   const server = createServer((req, res) => {
@@ -59,15 +76,21 @@ export async function listenForDocument({ hostId, path }, origins) {
       if (owner !== client && Date.now() < leaseUntil) { res.writeHead(409).end(); return; }
       owner = client;
       leaseUntil = Date.now() + 12000;
-      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ hostId, path }));
+      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ hostId, path, ...(channel && { channel: { port: channel.port, token: channel.token } }) }));
     } else if (req.method === "POST") {
       if (owner !== client) { res.writeHead(409).end(); return; }
-      acknowledged = true; res.writeHead(204).end();
+      acknowledged = true; res.writeHead(204).end(); confirm();
     } else res.writeHead(405).end();
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  return { port: server.address().port, ticket, acknowledged: () => acknowledged,
+  return { port: server.address().port, ticket, receipt, acknowledged: () => acknowledged,
+    setChannel(value) { channel = value; },
+    async waitForReceipt(ms) {
+      const cancel = new AbortController();
+      try { await Promise.race([receipt, delay(ms, undefined, {signal: cancel.signal})]); }
+      finally { cancel.abort(); }
+    },
     close() { server.close(); server.closeIdleConnections(); } };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
